@@ -20,4 +20,4 @@ AviUtl2の「SYNC」に登録するメディアオブジェクトです。外部
 
 ## ライセンス
 
-GPL-3.0-only。SDK 由来の型定義は MIT ライセンスの表示を同梱しています。[ライセンスと継承元](THIRD_PARTY_NOTICES.md)
+GPL-3.0-only。[ライセンスと継承元](COMPONENT_NOTICES.md)

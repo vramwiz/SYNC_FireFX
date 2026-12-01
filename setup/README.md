@@ -25,9 +25,7 @@ SYNC_FireFX/
   SYNC_FireFX.auf2
   README.md
   LICENSE
-  THIRD_PARTY_NOTICES.md
-  ThirdParty/
-    LICENSE.AviUtl2-SDK.txt
+  COMPONENT_NOTICES.md
 ```
 
 カタログでのインストールはダウンロードと展開の後、`SYNC_FireFX` フォルダを `{pluginsDir}/SYNC_FireFX` へコピーします。アンインストールは同じフォルダを1工程で削除します。[AviUtl2 カタログの削除処理](https://github.com/Neosku/aviutl2-catalog/blob/main/src/utils/installer/fs-ops.ts)
