@@ -70,6 +70,16 @@
                                              "XXH3_128":  "fc9da8f2f94e14b309e2b46f6e1bcae8"
                                          }
                                      ]
+                        },
+                        {
+                            "version":  "v1.0.1",
+                            "release_date":  "2026-12-13",
+                            "file":  [
+                                         {
+                                             "path":  "{pluginsDir}/SYNC_FireFX/SYNC_FireFX.auf2",
+                                             "XXH3_128":  "774bb8845e265ade5ea361adcac105ff"
+                                         }
+                                     ]
                         }
                     ]
     }

@@ -16,7 +16,7 @@ function GetFireFXFilterTable: PFILTER_PLUGIN_TABLE;
 
 implementation
 
-uses System.SysUtils, System.Math, System.SyncObjs, Winapi.Windows, PluginFilterTable,
+uses System.SysUtils, System.Types, System.Math, System.SyncObjs, Winapi.Windows, PluginFilterTable,
   FireFX_Settings, FireFX_Parameters, FireFX_Field, FireFX_Scene, FireFX_GPU;
 
 type
@@ -29,6 +29,7 @@ type
     constructor Create;
     destructor Destroy; override;
     // ホストの画像と編集APIをコールバックの間だけ借用する。
+    // 描画範囲に合わせて画像を設定し、切り出し位置に応じて画像中心を補正する。
     function Render(Video: PFILTER_PROC_VIDEO): Byte;
   end;
 
@@ -141,6 +142,8 @@ var
   Time: Double;
   Settings: TFireSettings;
   Activity: TFireActivity;
+  Area: TRect;
+  OriginalCX, OriginalCY: Single;
   Rendered: Boolean;
 begin
   Result := 0;
@@ -156,8 +159,15 @@ begin
   FLock.Acquire;
   try
     BuildFireScene(Settings, Activity, W, H, EnsureRange(Time, 0.0, 864000.0), FScene);
+    OriginalCX := 0;
+    OriginalCY := 0;
+    if Video^.Param <> nil then
+    begin
+      OriginalCX := Video^.Param^.CX;
+      OriginalCY := Video^.Param^.CY;
+    end;
     try
-      Rendered := RenderFireGPU(Video, FScene);
+      Rendered := RenderFireGPU(Video, FScene, Area);
     except
       on E: Exception do
       begin
@@ -167,8 +177,15 @@ begin
     end;
     if not Rendered then
     begin
-      RasterFire(FScene, W, H, FPixels, FScratch);
-      Video^.SetImageData(@FPixels[0], W, H);
+      Area := FireImageArea(FScene, False, Video^.Param <> nil);
+      RasterFire(FScene, Area, FPixels, FScratch);
+      Video^.SetImageData(@FPixels[0], Area.Width, Area.Height);
+    end;
+    if Video^.Param <> nil then
+    begin
+      // 画像の左上と寸法を変えても、配置の原点が元の位置を指すようにする。
+      Video^.Param^.CX := OriginalCX + (W-Area.Width)*0.5-Area.Left;
+      Video^.Param^.CY := OriginalCY + (H-Area.Height)*0.5-Area.Top;
     end;
     Result := 1;
   finally
@@ -211,7 +228,7 @@ begin
   if not TableInitialized then
   begin
     SetupPluginTable(FILTER_FLAG_VIDEO or FILTER_FLAG_INPUT or FILTER_FLAG_USERDATA,
-      FIRE_EFFECT_NAME, 'SYNC', '火演出 / SYNC_FireFX v1.0.0', ProcVideo, nil);
+      FIRE_EFFECT_NAME, 'SYNC', '火演出 / SYNC_FireFX v1.0.1', ProcVideo, nil);
     RegisterFireParameters;
     GetPluginTable^.Func_Create := CreateEffect;
     GetPluginTable^.Func_Destroy := DestroyEffect;

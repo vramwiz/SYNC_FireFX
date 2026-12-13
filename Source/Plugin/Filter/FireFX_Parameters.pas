@@ -10,6 +10,7 @@ uses FireFX_Settings;
 
 // DLLが所有する設定項目を登録する。描画からは項目を書き換えない。
 procedure RegisterFireParameters;
+// ホストが設定した現在値をコピーし、範囲を適用して返す。
 function ReadFireSettings: TFireSettings;
 
 implementation
@@ -17,7 +18,8 @@ implementation
 uses System.SysUtils, System.Math, Winapi.Windows, AviUtl2FilterTypes, PluginFilterTable;
 
 type
-  TSelector = (selPreset, selLayout, selIgnition, selSpread, selObstacle, selSmoke);
+  TSelector = (selPreset, selLayout, selIgnition, selSpread, selObstacle, selSmoke,
+    selDrawStyle);
   TToggle = (togSparks, togEmbers, togHaze);
   TItemChange = record
     Name: PWideChar;
@@ -27,9 +29,10 @@ type
 
 const
   SELECT_NAMES: array[TSelector] of PWideChar =
-    ('プリセット選択', '配置方式', '点火方式', '点火方向', '干渉形状', '煙の発生方式');
+    ('プリセット選択', '配置方式', '点火方式', '点火方向', '干渉形状', '煙の発生方式',
+    '描画スタイル');
   SELECT_GROUPS: array[TSelector] of TFireGroup =
-    (fgPreset, fgSources, fgIgnition, fgIgnition, fgObstacle, fgSmoke);
+    (fgPreset, fgSources, fgIgnition, fgIgnition, fgObstacle, fgSmoke, fgPower);
   TOGGLE_NAMES: array[TToggle] of PWideChar = ('火の粉を有効にする', '赤熱を有効にする', '陽炎を有効にする');
   TOGGLE_GROUPS: array[TToggle] of TFireGroup = (fgSparks, fgEmbers, fgHaze);
   COLOR_GROUPS: array[TFireColor] of TFireGroup =
@@ -53,6 +56,7 @@ begin
     selSpread: Result := Ord(S.Spread);
     selObstacle: Result := Ord(S.Obstacle);
     selSmoke: Result := Ord(S.Smoke);
+    selDrawStyle: Result := Ord(S.DrawStyle);
   else
     Result := Ord(fpCandle);
   end;
@@ -129,12 +133,15 @@ begin
   try
     S := FirePreset(SelectedPreset(Edit, Obj, Effect));
     Count := 0;
+    // 火力のタイムライン、火拡大率、描画スタイルは個別の設定として保持する。
     for Track := Low(TFireTrack) to High(TFireTrack) do
-      AddChange(FIRE_TRACKS[Track].Name,
-        UTF8String(FloatToStr(S.V[Track], TFormatSettings.Invariant)));
+      if not (Track in [ftPower, ftFireScale]) then
+        AddChange(FIRE_TRACKS[Track].Name,
+          UTF8String(FloatToStr(S.V[Track], TFormatSettings.Invariant)));
     for Selector := Succ(selPreset) to High(TSelector) do
-      AddChange(SELECT_NAMES[Selector],
-        UTF8String(string(Options[Selector, SelectorValue(S, Selector)].Name)));
+      if Selector <> selDrawStyle then
+        AddChange(SELECT_NAMES[Selector],
+          UTF8String(string(Options[Selector, SelectorValue(S, Selector)].Name)));
     for Toggle := Low(TToggle) to High(TToggle) do
       AddChange(TOGGLE_NAMES[Toggle], UTF8String(IntToStr(Ord(ToggleValue(S, Toggle)))));
     for Color := Low(TFireColor) to High(TFireColor) do
@@ -182,6 +189,7 @@ begin
   SetOptions(selSpread, FIRE_SPREAD_NAMES);
   SetOptions(selObstacle, FIRE_OBSTACLE_NAMES);
   SetOptions(selSmoke, FIRE_SMOKE_NAMES);
+  SetOptions(selDrawStyle, FIRE_DRAW_STYLE_NAMES);
   for Group := Low(TFireGroup) to High(TFireGroup) do
   begin
     AddGroup(Groups[Group], FIRE_GROUP_NAMES[Group], Ord(Group in [fgPreset, fgPower]));
@@ -223,6 +231,7 @@ begin
   Result.Spread := TFireSpread(ReadSelector(selSpread));
   Result.Obstacle := TFireObstacle(ReadSelector(selObstacle));
   Result.Smoke := TFireSmoke(ReadSelector(selSmoke));
+  Result.DrawStyle := TFireDrawStyle(ReadSelector(selDrawStyle));
   Result.Sparks := Toggles[togSparks].Value <> 0;
   Result.Embers := Toggles[togEmbers].Value <> 0;
   Result.Haze := Toggles[togHaze].Value <> 0;

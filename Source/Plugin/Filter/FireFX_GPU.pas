@@ -6,11 +6,12 @@
 
 interface
 
-uses AviUtl2FilterTypes, FireFX_Field;
+uses System.Types, AviUtl2FilterTypes, FireFX_Field;
 
-// 成功時は現在のオブジェクト画像をGPU上で更新する。
+// 成功時はAreaの範囲でホストの画像を更新する。Areaは基準シーン上の整数座標。
 // ホストから借りるリソースはフィルター処理内だけで使用する。
-function RenderFireGPU(Video: PFILTER_PROC_VIDEO; var Scene: TFireScene): Boolean;
+function RenderFireGPU(Video: PFILTER_PROC_VIDEO; var Scene: TFireScene;
+  out Area: TRect): Boolean;
 
 implementation
 
@@ -117,6 +118,7 @@ begin
   AY := -Sin(Angle)*P.SY;
   BX := Sin(Angle)*P.SX;
   BY := Cos(Angle)*P.SY;
+  // シェーダーは切り出した画像を基準シーン座標へ戻してから背景を参照する。
   Scene.BackgroundX := Vector(AX, AY,
     W*0.5+P.X-AX*Scene.Info.Z*0.5-AY*Scene.Info.W*0.5, W);
   Scene.BackgroundY := Vector(BX, BY,
@@ -125,7 +127,8 @@ begin
   Result := True;
 end;
 
-function RenderFireGPU(Video: PFILTER_PROC_VIDEO; var Scene: TFireScene): Boolean;
+function RenderFireGPU(Video: PFILTER_PROC_VIDEO; var Scene: TFireScene;
+  out Area: TRect): Boolean;
 var
   Code: TBytes;
   Resources: PPWideChar;
@@ -145,7 +148,9 @@ begin
     ResourceCount := 1;
     Resources := @Background;
   end;
-  Video^.SetImageData(nil, Trunc(Scene.Info.Z), Trunc(Scene.Info.W));
+  Area := FireImageArea(Scene, ResourceCount > 0, Video^.Param <> nil);
+  Scene.ImageOffset := Vector(Area.Left, Area.Top, 0, 0);
+  Video^.SetImageData(nil, Area.Width, Area.Height);
   Result := Video^.ExecPixelshaderData(@Code[0], Length(Code), nil, Resources,
     ResourceCount, @Scene, SizeOf(Scene), nil, nil);
 end;

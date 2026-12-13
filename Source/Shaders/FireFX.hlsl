@@ -16,12 +16,13 @@ struct Field
 
 cbuffer FireScene : register(b0)
 {
-    float4 info;
+    float4 info; // x: field count, y: drawing style, zw: reference scene size
     float4 bounds;
     float4 haze;
     float4 hazeParams;
     float4 backgroundX;
     float4 backgroundY;
+    float4 imageOffset;
     Field fields[480];
 };
 
@@ -73,7 +74,54 @@ float4 flameAt(Field f, float u, float v, int seed)
     return float4(color,saturate(body*fade*f.shape.z*(0.67+heat*0.41+grain*0.21)));
 }
 
-float4 smokeAt(Field f, float u, float v, int seed)
+// Drawing style values match TFireDrawStyle in FireFX_Settings.pas.
+static const int STYLE_REAL = 0;
+static const int STYLE_ILLUSTRATION = 1;
+static const int STYLE_ANIME = 2;
+
+float4 celFlameAt(Field f, float u, float v, float invLength, int seed, int style)
+{
+    if (v < -0.13 || v > 1.12) return 0;
+    float amplitude = f.detail.x;
+    if (style == STYLE_ANIME) amplitude *= 0.62;
+    u -= f.shape.y*4*v*(1-v);
+    float radius = (0.20+0.83*smoothstep(-0.06,0.22,v))*(1-smoothstep(0.25,1.10,v));
+    if (abs(u) > radius+0.6+amplitude*0.55) return 0;
+    float edge = noiseAt(float2(v*4.3-f.shape.w*0.37,f.middle.w),seed)-0.5;
+    u -= edge*amplitude*smoothstep(0.04,0.92,v)*0.97;
+    float grain = noiseAt(float2(u*2.3,v*(3+f.detail.y*4)-f.shape.w),seed+17)-0.5;
+    radius += grain*0.18*amplitude;
+    float rim = abs(u);
+    rim += f.detail.z*smoothstep(0.34,0.76,v)*(1-smoothstep(0.06,0.53,rim))*
+        smoothstep(0.10,0.49,grain+0.35)*0.34;
+    float distance = min((radius-rim)*f.shape.x,min(v+0.055,1.10-v)/invLength);
+    float feather = 0.45+f.detail.w*0.75;
+    if (distance <= -feather) return 0;
+    float stroke = min(min(2.6,max(0.9,f.shape.x*0.11)),f.shape.x*0.32);
+    float heat = saturate((1-rim/max(0.08,radius))*0.76+f.core.w*0.25-v*0.28+
+        grain*(0.10+f.detail.y*0.14));
+    float3 fill;
+    if (style == STYLE_ILLUSTRATION)
+    {
+        fill = lerp(f.outer.rgb,f.middle.rgb,smoothstep(0.35,0.40,heat));
+        fill = lerp(fill,f.core.rgb,smoothstep(0.65,0.70,heat));
+    }
+    else
+        fill = lerp(f.middle.rgb,f.core.rgb,smoothstep(0.58,0.62,heat));
+    float3 ink = lerp(float3(0.04,0.025,0.035),f.outer.rgb,0.13);
+    return float4(lerp(ink,fill,smoothstep(stroke-feather,stroke+feather,distance)),
+        smoothstep(-feather,feather,distance)*f.shape.z);
+}
+
+float colorBand(float value, int style)
+{
+    if (style == STYLE_ILLUSTRATION)
+        return 0.5*(smoothstep(0.30,0.36,value)+smoothstep(0.64,0.70,value));
+    if (style == STYLE_ANIME) return smoothstep(0.47,0.53,value);
+    return value;
+}
+
+float4 smokeAt(Field f, float u, float v, int seed, int style)
 {
     if (v < -0.05 || v > 1.02) return 0;
     float width = 0.20+v*f.detail.y;
@@ -87,10 +135,10 @@ float4 smokeAt(Field f, float u, float v, int seed)
     float alpha = (1-smoothstep(0.01,max(0.12,width),abs(u)))*
         smoothstep(-0.04,0.13,v)*(1-smoothstep(0.36,1.02,v))*
         f.shape.z*(0.20+0.60*grain+0.20*layer);
-    return float4(lerp(f.middle.rgb,f.core.rgb,grain),alpha);
+    return float4(lerp(f.middle.rgb,f.core.rgb,colorBand(grain,style)),alpha);
 }
 
-float4 fieldAt(Field f, float2 pixelPosition)
+float4 fieldAt(Field f, float2 pixelPosition, int style)
 {
     float2 delta = pixelPosition-f.axis.xy;
     int kind = (int)f.clip.x;
@@ -104,7 +152,7 @@ float4 fieldAt(Field f, float2 pixelPosition)
         if (kind == 4)
         {
             float flecks = noiseAt(uv*float2(3.1,3.5)-float2(0,f.shape.w),seed);
-            return float4(lerp(f.outer.rgb,f.core.rgb,smoothstep(0.37,0.83,flecks)),
+            return float4(lerp(f.outer.rgb,f.core.rgb,colorBand(smoothstep(0.37,0.83,flecks),style)),
                 f.shape.z*falloff*falloff*smoothstep(0.28,0.86,flecks));
         }
         return float4(lerp(f.outer.rgb,f.core.rgb,falloff*falloff),
@@ -115,15 +163,20 @@ float4 fieldAt(Field f, float2 pixelPosition)
     float v = dot(delta,f.axis.zw)*invLength*invLength;
     float4 value;
     if (kind == 0)
-        value = flameAt(f,u,v,seed);
+    {
+        [branch] if (style == STYLE_REAL)
+            value = flameAt(f,u,v,seed);
+        else
+            value = celFlameAt(f,u,v,invLength,seed,style);
+    }
     else if (kind == 1)
-        value = smokeAt(f,u,v,seed);
+        value = smokeAt(f,u,v,seed,style);
     else
     {
         float d = u*u+4*(v-0.5)*(v-0.5);
         float core = 1-smoothstep(0.01,0.23,d);
         float halo = (1-smoothstep(0.04,1.0,d))*f.detail.x*0.58;
-        value = float4(lerp(f.outer.rgb,f.core.rgb,core),f.shape.z*saturate(core+halo));
+        value = float4(lerp(f.outer.rgb,f.core.rgb,colorBand(core,style)),f.shape.z*saturate(core+halo));
     }
     if (f.clip.z > -1e8)
         value.a *= smoothstep(f.clip.z,f.clip.z+f.clip.w,pixelPosition.y);
@@ -155,7 +208,7 @@ float4 heatHaze(float2 pixelPosition)
 
 float4 psmain(float4 position : SV_Position) : SV_Target
 {
-    float2 pixelPosition = position.xy;
+    float2 pixelPosition = position.xy+imageOffset.xy;
     float4 result = heatHaze(pixelPosition);
     if (all(pixelPosition >= bounds.xy) && all(pixelPosition <= bounds.zw))
     {
@@ -164,7 +217,7 @@ float4 psmain(float4 position : SV_Position) : SV_Target
             float4 box = fields[i].bounds;
             if (all(pixelPosition >= box.xy) && all(pixelPosition <= box.zw))
             {
-                float4 source = fieldAt(fields[i],pixelPosition);
+                float4 source = fieldAt(fields[i],pixelPosition,(int)info.y);
                 result = float4(source.rgb*source.a,source.a)+result*(1-source.a);
             }
         }

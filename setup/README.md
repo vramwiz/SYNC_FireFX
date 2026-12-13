@@ -5,7 +5,7 @@
 ## 作成前の準備
 
 - Win64 Release 構成の本体を用意します。標準の参照先は `C:\ProgramData\aviutl2\Plugin\SYNC_FireFX` です。
-- 初回リリースは **v1.0.0** です。JSON の `release_date` は実際の公開日に合わせます。
+- カタログの `version` の末尾に公開するバージョンを追加し、`release_date` を公開日に合わせます。
 - ハッシュ計算には `xxhsum.exe` を使用します。`Win64\Dependencies\xxHash-0.8.4\xxhsum.exe` へ配置するか、PATH へ登録します。[xxHash 公式 Windows 版 v0.8.4](https://github.com/Cyan4973/xxHash/releases/tag/v0.8.4)
 
 ```bat
@@ -30,4 +30,4 @@ SYNC_FireFX/
 
 カタログでのインストールはダウンロードと展開の後、`SYNC_FireFX` フォルダを `{pluginsDir}/SYNC_FireFX` へコピーします。アンインストールは同じフォルダを1工程で削除します。[AviUtl2 カタログの削除処理](https://github.com/Neosku/aviutl2-catalog/blob/main/src/utils/installer/fs-ops.ts)
 
-バッチは ZIP をローカルに作成します。GitHub のリリースを公開する際は、タグ `v1.0.0` に ZIP とカタログ JSON を添付します。
+バッチは ZIP をローカルに作成します。GitHub のリリースを公開する際は、製品バージョンに対応するタグのリリースに ZIP とカタログ JSON を添付します。

@@ -14,7 +14,8 @@ type
     SmokeResidual, SmokeAge, EmberResidual: Single;
   end;
 
-// Activityはタイムラインの読み取り結果。Sceneは呼出側が描画間で再利用する。
+// 設定、タイムラインの状態、シーンの画素寸法と秒時刻から描画定数を作る。
+// 出力先のSceneは呼出側が所有し、描画間で再利用する。
 procedure BuildFireScene(const S: TFireSettings; const Activity: TFireActivity;
   Width, Height: Integer; Time: Single; var Scene: TFireScene);
 
@@ -37,6 +38,7 @@ var
   Count, FieldCount, I, J, StartIndex: Integer;
   OriginX, OriginY, PitchSin, PitchCos, ViewDepth, RotSin, RotCos: Single;
   Power, Load, WindX, WindZ, FlickerTime, FlowTime, FireOpacity: Single;
+  FireScale, FlameHeight, FlameWidth: Double;
   IgniteDistance, IgniteOrigin, IgniteMin, IgniteMax: Single;
   CoreColor, MiddleColor, OuterColor: TFireVector;
 
@@ -52,20 +54,24 @@ var
   procedure InsertField(const F: TFireField);
   begin
     if (FieldCount >= FIRE_MAX_FIELDS) or (F.Shape.Z <= 0.002) or
-      (F.Bounds.Z <= 0) or (F.Bounds.W <= 0) or
-      (F.Bounds.X >= Width) or (F.Bounds.Y >= Height) then Exit;
+      (F.Bounds.Y >= F.Bounds.W) then Exit;
     Scene.Fields[FieldCount] := F;
-    Scene.Bounds.X := Min(Scene.Bounds.X, F.Bounds.X);
-    Scene.Bounds.Y := Min(Scene.Bounds.Y, F.Bounds.Y);
-    Scene.Bounds.Z := Max(Scene.Bounds.Z, F.Bounds.Z);
-    Scene.Bounds.W := Max(Scene.Bounds.W, F.Bounds.W);
+    if FieldCount = 0 then
+      Scene.Bounds := F.Bounds
+    else
+    begin
+      Scene.Bounds.X := Min(Scene.Bounds.X, F.Bounds.X);
+      Scene.Bounds.Y := Min(Scene.Bounds.Y, F.Bounds.Y);
+      Scene.Bounds.Z := Max(Scene.Bounds.Z, F.Bounds.Z);
+      Scene.Bounds.W := Max(Scene.Bounds.W, F.Bounds.W);
+    end;
     Inc(FieldCount);
   end;
 
   function Ribbon(Kind: TFireFieldKind; const A, B: TFireVector; Radius, Bend,
     Alpha, Phase, Turbulence, Expansion: Single; Seed: Integer): TFireField;
   var
-    Pad, MarginX, MarginY, Length: Single;
+    Pad, MarginX, MarginY, Length, StartV, EndV, DX, DY, CenterX, CenterY: Single;
   begin
     Result := Default(TFireField);
     Radius := Max(0.45, Radius);
@@ -79,11 +85,36 @@ var
       Result.Shape.Z := 0;
       Exit;
     end;
-    Pad := Radius*(Max(1.25, 0.90+Expansion)+Abs(Bend)+Turbulence*0.75);
-    MarginX := Pad*Abs(Result.Axis.W)/Length+Abs(Result.Axis.Z)*0.14+1;
-    MarginY := Pad*Abs(Result.Axis.Z)/Length+Abs(Result.Axis.W)*0.14+1;
-    Result.Bounds := Vector(Min(A.X,B.X)-MarginX, Min(A.Y,B.Y)-MarginY,
-      Max(A.X,B.X)+MarginX, Max(A.Y,B.Y)+MarginY);
+    DX := Result.Axis.Z;
+    DY := Result.Axis.W;
+    if Kind = fkSpark then
+    begin
+      // 火の粉のシェーダーは、線分の中心から楕円の内側を描く。
+      CenterX := (A.X+B.X)*0.5;
+      CenterY := (A.Y+B.Y)*0.5;
+      MarginX := Sqrt(Sqr(DX*0.5)+Sqr(Radius*DY/Length));
+      MarginY := Sqrt(Sqr(DY*0.5)+Sqr(Radius*DX/Length));
+      Result.Bounds := Vector(CenterX-MarginX, CenterY-MarginY, CenterX+MarginX, CenterY+MarginY);
+      Exit;
+    end;
+    // 軸の有効区間と、色が届く最大幅から画像の保守的な範囲を求める。
+    if Kind = fkSmoke then
+    begin
+      StartV := -0.04;
+      EndV := 1.02;
+      Pad := Radius*((0.20+EndV*Expansion)*1.38+Abs(Bend)+Turbulence*0.5);
+    end
+    else
+    begin
+      StartV := -0.13;
+      EndV := 1.12;
+      Pad := Radius*(1.13+S.V[ftBlur]*0.0019+Abs(Bend)+Turbulence*0.64)+1.2;
+    end;
+    MarginX := Pad*Abs(DY)/Length;
+    MarginY := Pad*Abs(DX)/Length;
+    Result.Bounds := Vector(A.X+Min(DX*StartV, DX*EndV)-MarginX,
+      A.Y+Min(DY*StartV, DY*EndV)-MarginY,
+      A.X+Max(DX*StartV, DX*EndV)+MarginX, A.Y+Max(DY*StartV, DY*EndV)+MarginY);
   end;
 
   procedure Radial(Kind: TFireFieldKind; const Center, InsideColor, OutsideColor: TFireVector;
@@ -211,7 +242,7 @@ var
     Result.Z := X*RotSin+Z*RotCos;
     Result.Lit := 0;
     Result.Index := Index;
-    Result.Projected := Project(Result.X, 0, Result.Z);
+    Result.Projected := Default(TFireVector);
     Result.Height := 1+(FireRandom(Index, 12, 403)*2-1)*S.V[ftHeightJitter]*0.007;
     Result.Strength := 1+(FireRandom(Index, 13, 403)*2-1)*S.V[ftPowerJitter]*0.0065;
   end;
@@ -233,6 +264,7 @@ var
     F.Outer.W := 0.56*(1-Sat(S.V[ftTurbulence]*0.006));
     F.Clip.Z := ClipY;
     F.Clip.W := Max(0.65, Radius*0.15);
+    F.Bounds.Y := Max(F.Bounds.Y, ClipY);
     InsertField(F);
   end;
 
@@ -254,8 +286,7 @@ var
     A, B, Contact, Edge, Tip: TFireVector;
     L, Radius, Bend, Alpha, Heat, Strength, Turbulence, Phase, Drift, Radial, DX, DZ,
       H, X, Z, Surface, ClipY, EdgeX, EdgeSurface, Direction, WrapStrength, HalfWidth,
-      SideRise, Travel, Lower, Upper, Mid: Single;
-    J: Integer;
+      SideRise, Travel: Single;
 
     function IsObstructed(H: Single; out X, Z, Surface: Single): Boolean;
     begin
@@ -265,8 +296,41 @@ var
         (H <= Surface+S.V[ftObstacleHeight]);
     end;
 
+    function FindContact(out H, X, Z, Surface: Single): Boolean;
+    const
+      SEARCH_STEPS = 24;
+    var
+      Bottom, Top, Lower, Upper, Mid: Single;
+      Sample, Step: Integer;
+    begin
+      Result := False;
+      // 炎を伸ばしても薄い物体を飛び越さないよう、物体の高さの範囲を走査する。
+      Bottom := -S.V[ftObstacleY]-S.V[ftObstacleHeight]*0.5;
+      Top := Bottom+S.V[ftObstacleHeight];
+      if S.Obstacle = foRound then
+        Top := Top+S.V[ftObstacleHeight]*S.V[ftCurvature]*0.01;
+      Bottom := Max(0.0, Bottom);
+      Top := Min(L, Top);
+      if Top < Bottom then Exit;
+      for Sample := 0 to SEARCH_STEPS do
+      begin
+        H := Blend(Bottom, Top, Sample/SEARCH_STEPS);
+        if not IsObstructed(H, X, Z, Surface) then Continue;
+        Lower := Blend(Bottom, Top, Max(0, Sample-1)/SEARCH_STEPS);
+        Upper := H;
+        for Step := 1 to 7 do
+        begin
+          Mid := (Lower+Upper)*0.5;
+          if IsObstructed(Mid, X, Z, Surface) then Upper := Mid else Lower := Mid;
+        end;
+        H := Upper;
+        IsObstructed(H, X, Z, Surface);
+        Exit(True);
+      end;
+    end;
+
   begin
-    if (Src.Lit <= 0) or (S.V[ftHeight] <= 0) or (S.V[ftWidth] <= 0) or
+    if (Src.Lit <= 0) or (FlameHeight <= 0) or (FlameWidth <= 0) or
       (S.V[ftDensity] <= 0) or (FireOpacity <= 0) then Exit;
     Phase := FireNoise(FlickerTime*1.7, Src.Index*1.71, 710)-0.5;
     Strength := Src.Lit*Src.Strength;
@@ -276,9 +340,9 @@ var
     if Strength < 0.025 then Exit;
     Turbulence := S.V[ftTurbulence]*0.01*(0.85+Power/510+0.65*(1-Src.Lit))+
       Min(0.33, (Abs(WindX)+Abs(WindZ))*0.001);
-    L := S.V[ftHeight]*(0.10+0.90*Load)*Src.Height*(0.39+0.61*Sqrt(Src.Lit))*
+    L := FlameHeight*(0.10+0.90*Load)*Src.Height*(0.39+0.61*Sqrt(Src.Lit))*
       (1+Phase*(0.10+0.28*Turbulence));
-    Radius := S.V[ftWidth]*0.50*(0.23+0.77*Sqrt(Load))*Sqrt(Src.Lit)*Src.Projected.W;
+    Radius := FlameWidth*0.50*(0.23+0.77*Sqrt(Load))*Sqrt(Src.Lit)*Src.Projected.W;
     Alpha := Sat(S.V[ftDensity]*0.011*(0.31+Load*0.66)*Strength)*FireOpacity;
     Heat := Sat(0.22+0.67*Load+Phase*Turbulence*0.2);
     Bend := (FireNoise(FlickerTime*1.23, Src.Index*1.9, 988)-0.5)*Turbulence*0.9;
@@ -289,54 +353,42 @@ var
     DZ := L*(Tan(DegToRad(S.V[ftRadiate]))*Src.Z/Radial + WindZ*0.005);
     A := Src.Projected;
     B := Project(Src.X+DX, L, Src.Z+DZ);
-    if S.Obstacle <> foNone then
-      for J := 0 to 24 do
+    if (S.Obstacle <> foNone) and FindContact(H, X, Z, Surface) then
+    begin
+      Contact := Project(X, Surface-0.6, Z);
+      ClipY := Contact.Y;
+      AddFlame(A, Contact, Radius, Bend, Alpha, Heat, Turbulence, ClipY, Src.Index+70);
+      WrapStrength := S.V[ftWrap]*0.01;
+      if WrapStrength > 0 then
       begin
-        H := L*J/24;
-        if not IsObstructed(H, X, Z, Surface) then Continue;
-        Lower := Max(0.0, L*(J-1)/24);
-        Upper := H;
-        for var Step := 1 to 7 do
+        Direction := 1;
+        if X-S.V[ftObstacleX]+DX*0.13 < 0 then Direction := -1;
+        HalfWidth := S.V[ftObstacleWidth]*0.5;
+        if S.Obstacle = foRound then
+          HalfWidth := HalfWidth*Sqrt(Max(0.0, 1-Sqr((Z-S.V[ftObstacleZ])*2/S.V[ftObstacleDepth])));
+        EdgeX := S.V[ftObstacleX]+Direction*HalfWidth;
+        if Abs(EdgeX-X) > 0.1 then
         begin
-          Mid := (Lower+Upper)*0.5;
-          if IsObstructed(Mid, X, Z, Surface) then Upper := Mid else Lower := Mid;
-        end;
-        H := Upper;
-        IsObstructed(H, X, Z, Surface);
-        Contact := Project(X, Surface-0.6, Z);
-        ClipY := Contact.Y;
-        AddFlame(A, Contact, Radius, Bend, Alpha, Heat, Turbulence, ClipY, Src.Index+70);
-        WrapStrength := S.V[ftWrap]*0.01;
-        if WrapStrength > 0 then
-        begin
-          Direction := 1;
-          if X-S.V[ftObstacleX]+DX*0.13 < 0 then Direction := -1;
-          HalfWidth := S.V[ftObstacleWidth]*0.5;
-          if S.Obstacle = foRound then
-            HalfWidth := HalfWidth*Sqrt(Max(0.0, 1-Sqr((Z-S.V[ftObstacleZ])*2/S.V[ftObstacleDepth])));
-          EdgeX := S.V[ftObstacleX]+Direction*HalfWidth;
-          if Abs(EdgeX-X) > 0.1 then
+          // 余った炎の長さを底面方向に配分し、縁に届いた分が上へ折り返す。
+          Travel := (L-H)*WrapStrength*1.5;
+          SideRise := Max(0.0, (Travel-Abs(EdgeX-X))*0.66);
+          EdgeX := X+Direction*Min(Abs(EdgeX-X)+1, Travel);
+          ObstacleSurface(EdgeX-Direction*1.1, Z, EdgeSurface);
+          Edge := Project(EdgeX, EdgeSurface-1.4, Z);
+          Contact.Y := Contact.Y+Radius*0.23;
+          AddFlame(Contact, Edge, Radius*0.50, -Direction*0.19,
+            Alpha*Sat(WrapStrength*0.74), Heat, Turbulence,
+            Min(Contact.Y, Edge.Y)-Radius*0.27, Src.Index+197);
+          if SideRise > 0.5 then
           begin
-            // 余った炎の長さを底面方向に配分し、縁に届いた分が上へ折り返す。
-            Travel := (L-H)*WrapStrength*1.5;
-            SideRise := Max(0.0, (Travel-Abs(EdgeX-X))*0.66);
-            EdgeX := X+Direction*Min(Abs(EdgeX-X)+1, Travel);
-            ObstacleSurface(EdgeX-Direction*1.1, Z, EdgeSurface);
-            Edge := Project(EdgeX, EdgeSurface-1.4, Z);
-            Contact.Y := Contact.Y+Radius*0.23;
-            AddFlame(Contact, Edge, Radius*0.50, -Direction*0.19,
-              Alpha*Sat(WrapStrength*0.74), Heat, Turbulence,
-              Min(Contact.Y, Edge.Y)-Radius*0.27, Src.Index+197);
-            if SideRise > 0.5 then
-            begin
-              Tip := Project(EdgeX+Direction*(SideRise*0.37+2), EdgeSurface+SideRise, Z);
-              AddFlame(Edge, Tip, Radius*0.56, Direction*0.44, Alpha*Sat(WrapStrength),
-                Heat, Turbulence, FIRE_NO_CLIP, Src.Index+289);
-            end;
+            Tip := Project(EdgeX+Direction*(SideRise*0.37+2), EdgeSurface+SideRise, Z);
+            AddFlame(Edge, Tip, Radius*0.56, Direction*0.44, Alpha*Sat(WrapStrength),
+              Heat, Turbulence, FIRE_NO_CLIP, Src.Index+289);
           end;
         end;
-        Exit;
       end;
+      Exit;
+    end;
     AddFlame(A, B, Radius, Bend, Alpha, Heat, Turbulence, FIRE_NO_CLIP, Src.Index+70);
   end;
 
@@ -451,8 +503,8 @@ var
   SmokeStride, GlowStride, EmberStride: Integer;
   Center: TFireVector;
 begin
-  Scene.Info := Vector(0, 0, Width, Height);
-  Scene.Bounds := Vector(Width, Height, 0, 0);
+  Scene.Info := Vector(0, Ord(S.DrawStyle), Width, Height);
+  Scene.Bounds := Default(TFireVector);
   Scene.Haze := Default(TFireVector);
   Scene.HazeParams := Default(TFireVector);
   FieldCount := 0;
@@ -479,6 +531,10 @@ begin
   FlowTime := Time*S.V[ftRise]*0.01*(0.42+0.61*Load);
   FlickerTime := Time*S.V[ftFlicker]*0.01;
   FireOpacity := 1-S.V[ftFlameTransparency]*0.01;
+  // 配置の中心を支点に、火元の間隔と炎・発光の寸法を同じ率で変える。
+  FireScale := S.V[ftFireScale]*0.01;
+  FlameHeight := S.V[ftHeight]*FireScale;
+  FlameWidth := S.V[ftWidth]*FireScale;
   CoreColor := RGBVector(S.Colors[fcCore]);
   MiddleColor := RGBVector(S.Colors[fcMiddle]);
   OuterColor := RGBVector(S.Colors[fcOuter]);
@@ -501,6 +557,14 @@ begin
     end;
   for I := 0 to Count-1 do
     Sources[I].Lit := LitLevel(I);
+  // 点火順は等倍の配置で決め、描画と干渉判定には拡大後の座標を使う。
+  for I := 0 to Count-1 do
+  begin
+    Sources[I].X := Sources[I].X*FireScale;
+    Sources[I].Z := Sources[I].Z*FireScale;
+    Sources[I].Projected := Project(Sources[I].X, 0, Sources[I].Z);
+  end;
+  Source := Sources[StartIndex];
   for I := 1 to Count-1 do
   begin
     Moving := Sources[I];
@@ -545,15 +609,15 @@ begin
       end;
   end;
   if (S.V[ftGlow] > 0) and (S.V[ftGlowRadius] > 0) and
-    (FireOpacity > 0) and (S.V[ftDensity] > 0) and (S.V[ftHeight] > 0) and (S.V[ftWidth] > 0) then
+    (FireOpacity > 0) and (S.V[ftDensity] > 0) and (FlameHeight > 0) and (FlameWidth > 0) then
   begin
     GlowStride := (Count+23) div 24;
     for I := 0 to Count-1 do
       if ((Sources[I].Index mod GlowStride) = 0) or (Sources[I].Index = StartIndex) then
       begin
-        Glow := S.V[ftGlowRadius]*Sources[I].Projected.W;
+        Glow := S.V[ftGlowRadius]*FireScale*Sources[I].Projected.W;
         Center := Sources[I].Projected;
-        Center.Y := Center.Y-S.V[ftHeight]*Sources[I].Projected.W*(0.09+0.14*Load)*Sources[I].Lit;
+        Center.Y := Center.Y-FlameHeight*Sources[I].Projected.W*(0.09+0.14*Load)*Sources[I].Lit;
         Radial(fkGlow, Center, MiddleColor, OuterColor, Glow, Glow*1.24,
           S.V[ftGlow]*0.0029*Load*FireOpacity*Sources[I].Lit, Sources[I].Index+698);
       end;
@@ -568,7 +632,7 @@ begin
       if S.Layout in [flRing, flDoubleRing] then WidthSpan := S.V[ftDiameter]
       else WidthSpan := S.V[ftSourceWidth];
     Scene.Haze := Vector(OriginX+WindX*0.11, OriginY-(S.V[ftHazeRange]*0.43+
-      S.V[ftHeight]*0.31*Load), WidthSpan*0.45+S.V[ftHazeRange]*0.44,
+      FlameHeight*0.31*Load), WidthSpan*FireScale*0.45+S.V[ftHazeRange]*0.44,
       S.V[ftHazeRange]*0.83);
     Scene.HazeParams := Vector(0, S.V[ftHazeStrength]*0.038*Min(1.45, Load),
       Time*S.V[ftHazeSpeed]*0.01, 0);

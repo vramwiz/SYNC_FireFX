@@ -17,6 +17,7 @@ type
   TFireObstacle = (foNone, foBox, foRound);
   TFireSmoke = (fmNone, fmBurning, fmExtinction, fmBoth);
   TFireColor = (fcCore, fcMiddle, fcOuter, fcSmoke, fcEmber);
+  TFireDrawStyle = (fdsReal, fdsIllustration, fdsAnime);
   TFireTrack = (
     ftPower,
     ftHeight, ftWidth, ftDensity, ftTurbulence, ftFlicker, ftRise, ftSplit, ftDetail,
@@ -29,7 +30,7 @@ type
     ftSmokeAmount, ftSmokeWidth, ftSmokeRise, ftSmokeSpread, ftSmokeTransparency,
     ftSmokeLife, ftSparkAmount, ftSparkSize, ftSparkSpeed, ftSparkSpread, ftSparkLife,
     ftSparkGlow, ftEmberRadius, ftEmberStrength, ftEmberFlicker, ftEmberLife,
-    ftHazeStrength, ftHazeRange, ftHazeSpeed);
+    ftHazeStrength, ftHazeRange, ftHazeSpeed, ftFireScale);
   TFireTrackDefinition = record
     Name: PWideChar;
     Group: TFireGroup;
@@ -43,6 +44,7 @@ type
     Spread: TFireSpread;
     Obstacle: TFireObstacle;
     Smoke: TFireSmoke;
+    DrawStyle: TFireDrawStyle;
     Sparks, Embers, Haze: Boolean;
   end;
 
@@ -55,6 +57,7 @@ const
   FIRE_PRESET_NAMES: array[TFirePreset] of PWideChar = ('ろうそく', 'ガスコンロ',
     '焚き火', 'たいまつ', '暖炉', 'アルコールランプ', 'ガスバーナー',
     '炭火', '火災', '線香', '線香花火', '火柱');
+  FIRE_DRAW_STYLE_NAMES: array[TFireDrawStyle] of PWideChar = ('リアル', 'イラスト', 'アニメ');
   FIRE_LAYOUT_NAMES: array[TFireLayout] of PWideChar = ('単点', '直線', '円形',
     '二重円', '矩形', 'ランダム');
   FIRE_IGNITION_NAMES: array[TFireIgnition] of PWideChar = ('即時', '火花',
@@ -124,7 +127,8 @@ const
     (Name:'赤熱の残存時間'; Group:fgEmbers; Initial:2.7; Min:0; Max:15; Step:0.01),
     (Name:'陽炎の揺らぎの強さ'; Group:fgHaze; Initial:24; Min:0; Max:150; Step:0.1),
     (Name:'陽炎の揺らぎ範囲'; Group:fgHaze; Initial:110; Min:0; Max:2048; Step:0.1),
-    (Name:'陽炎の揺らぎ速度'; Group:fgHaze; Initial:85; Min:0; Max:300; Step:0.1));
+    (Name:'陽炎の揺らぎ速度'; Group:fgHaze; Initial:85; Min:0; Max:300; Step:0.1),
+    (Name:'火拡大率'; Group:fgPower; Initial:100; Min:0; Max:500; Step:0.1));
 
 // すべてのGUI項目を初期化し、指定した一括設定の値を返す。
 function FirePreset(Preset: TFirePreset): TFireSettings;
@@ -277,7 +281,6 @@ begin
         Palette($E7FFFF, $42CFFF, $2545FA);
         Result.Ignition := fiSpark;
         Result.Smoke := fmNone;
-        Result.V[ftLean] := 42;
         Result.V[ftGlow] := 27;
         Result.V[ftGlowRadius] := 25;
       end;
